@@ -46,36 +46,26 @@ function embed(db: Low<Data>, name: string, item: Item, related: string): Item {
   return { ...item, [related]: relatedItems }
 }
 
-function nullifyForeignKey(db: Low<Data>, name: string, id: string) {
+function deleteDependents(db: Low<Data>, name: string, id: string, dependents: string[]) {
   const foreignKey = `${inflection.singularize(name)}Id`
 
-  Object.entries(db.data).forEach(([key, items]) => {
-    // Skip
-    if (key === name) return
+  // De-duplicate so a repeated `_dependent` value (e.g.
+  // ?_dependent=comments&_dependent=comments) is processed exactly once.
+  const uniqueDependents = [...new Set(dependents)]
 
-    // Nullify
-    if (Array.isArray(items)) {
-      items.forEach((item) => {
-        if (item[foreignKey] === id) {
-          item[foreignKey] = null
-        }
-      })
-    }
-  })
-}
+  for (const key of uniqueDependents) {
+    // Never cascade onto the resource being deleted from, and silently ignore
+    // unknown or non-collection (single object) resources so unrelated data is
+    // always left untouched instead of being mutated behind a "success".
+    if (key === name) continue
 
-function deleteDependents(db: Low<Data>, name: string, dependents: string[]) {
-  const foreignKey = `${inflection.singularize(name)}Id`
+    const items = db.data[key]
+    if (!Array.isArray(items)) continue
 
-  Object.entries(db.data).forEach(([key, items]) => {
-    // Skip
-    if (key === name || !dependents.includes(key)) return
-
-    // Delete if foreign key is null
-    if (Array.isArray(items)) {
-      db.data[key] = items.filter((item) => item[foreignKey] !== null)
-    }
-  })
+    // Only remove rows that actually reference the deleted record. Rows pointing
+    // at other records (or without this foreign key at all) are kept as-is.
+    db.data[key] = items.filter((item) => item[foreignKey] !== id)
+  }
 }
 
 export class Service {
@@ -212,9 +202,13 @@ export class Service {
     const index = items.indexOf(item)
     items.splice(index, 1)
 
-    nullifyForeignKey(this.#db, name, id)
+    // Cascade delete is opt-in: only act when the caller explicitly asks for it
+    // via `_dependent`. A plain delete must remove just this record and never
+    // mutate (nullify or delete) rows in any other collection.
     const dependents = ensureArray(dependent)
-    deleteDependents(this.#db, name, dependents)
+    if (dependents.length > 0) {
+      deleteDependents(this.#db, name, id, dependents)
+    }
 
     await this.#db.write()
     return item

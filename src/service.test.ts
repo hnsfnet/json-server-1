@@ -159,18 +159,77 @@ await test('patchById', async () => {
 })
 
 await test('destroy', async (t) => {
-  await t.test('nullifies foreign keys', async () => {
-    const prevLength = Number(db.data?.[POSTS]?.length) || 0
-    await service.destroyById(POSTS, post1.id)
-    assert.equal(db.data?.[POSTS]?.length, prevLength - 1)
-    assert.deepEqual(db.data?.[COMMENTS], [{ ...comment1, postId: null }])
+  await t.test('removes the record and returns it', async () => {
+    const deleted = await service.destroyById(POSTS, post1.id)
+    assert.deepEqual(deleted, post1, 'should return the deleted record')
+    assert.deepEqual(db.data[POSTS], [post2, post3], 'only the target record is removed')
   })
 
-  await t.test('deletes dependent resources', async () => {
-    const prevLength = Number(db.data?.[POSTS]?.length) || 0
+  await t.test('does NOT touch related resources without _dependent', async () => {
+    // Regression: a plain delete used to nullify every matching foreign key,
+    // silently mutating other collections. It must now leave them untouched.
+    await service.destroyById(POSTS, post1.id)
+    assert.deepEqual(
+      db.data[COMMENTS],
+      [{ id: '1', title: 'a', postId: '1' }],
+      'comments must stay intact (postId neither nullified nor deleted)',
+    )
+    assert.deepEqual(db.data[OBJECT], { f1: 'foo' }, 'unrelated single-object resource untouched')
+  })
+
+  await t.test('with _dependent deletes only the rows referencing the deleted record', async () => {
+    db.data[COMMENTS] = [
+      { id: '1', title: 'a', postId: '1' },
+      { id: '2', title: 'b', postId: '2' },
+    ]
+
+    const deleted = await service.destroyById(POSTS, post1.id, [COMMENTS])
+
+    assert.deepEqual(deleted, post1, 'should still return the deleted record')
+    assert.deepEqual(
+      db.data[COMMENTS],
+      [{ id: '2', title: 'b', postId: '2' }],
+      'only comments referencing the deleted post are removed; others survive',
+    )
+  })
+
+  await t.test('with _dependent only processes the requested collections', async () => {
+    db.data[COMMENTS] = [{ id: '1', title: 'a', postId: '1' }]
+    db.data['labels'] = [{ id: '1', postId: '1' }]
+
     await service.destroyById(POSTS, post1.id, [COMMENTS])
-    assert.equal(db.data[POSTS].length, prevLength - 1)
-    assert.equal(db.data[COMMENTS].length, 0)
+
+    assert.deepEqual(db.data[COMMENTS], [], 'requested dependent is cascaded')
+    assert.deepEqual(
+      db.data['labels'],
+      [{ id: '1', postId: '1' }],
+      'a related-but-unrequested collection must be left untouched',
+    )
+  })
+
+  await t.test('ignores unknown, unrelated and non-collection _dependent values', async () => {
+    const deleted = await service.destroyById(POSTS, post1.id, [
+      UNKNOWN_RESOURCE, // does not exist
+      OBJECT, // exists but is a single object, not a collection
+      POSTS, // the resource being deleted from itself
+    ])
+    assert.deepEqual(deleted, post1, 'delete still succeeds and returns the record')
+    assert.deepEqual(
+      db.data[COMMENTS],
+      [{ id: '1', title: 'a', postId: '1' }],
+      'no unexpected data change',
+    )
+    assert.deepEqual(db.data[OBJECT], { f1: 'foo' }, 'single-object resource untouched')
+  })
+
+  await t.test('handles duplicate _dependent values', async () => {
+    db.data[COMMENTS] = [
+      { id: '1', title: 'a', postId: '1' },
+      { id: '2', title: 'b', postId: '1' },
+    ]
+    const deleted = await service.destroyById(POSTS, post1.id, [COMMENTS, COMMENTS])
+    assert.deepEqual(deleted, post1)
+    assert.deepEqual(db.data[COMMENTS], [], 'referencing rows removed exactly once, no error')
   })
 
   await t.test('ignores unknown resources', async () => {

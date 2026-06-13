@@ -179,4 +179,102 @@ await test('createApp', async (t) => {
     const data = await response.json()
     assert.deepEqual(data, { error: 'Body must be a JSON object' })
   })
+
+  await t.test('DELETE /posts/1 returns the record and leaves related data untouched', async () => {
+    db.data = {
+      posts: [
+        { id: '1', title: 'foo' },
+        { id: '2', title: 'bar' },
+      ],
+      comments: [
+        { id: '1', postId: '1' },
+        { id: '2', postId: '2' },
+      ],
+      object: { f1: 'foo' },
+    }
+    const response = await fetch(`http://localhost:${port}/posts/1`, { method: 'DELETE' })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { id: '1', title: 'foo' }, 'returns the deleted record')
+    assert.deepEqual(
+      db.data.comments,
+      [
+        { id: '1', postId: '1' },
+        { id: '2', postId: '2' },
+      ],
+      'comments must NOT be nullified or deleted without _dependent',
+    )
+    assert.deepEqual(db.data.posts, [{ id: '2', title: 'bar' }])
+  })
+
+  await t.test('DELETE /posts/1?_dependent=comments cascades only the requested collection', async () => {
+    db.data = {
+      posts: [{ id: '1' }, { id: '2' }],
+      comments: [
+        { id: '1', postId: '1' },
+        { id: '2', postId: '2' },
+      ],
+      // Related to posts but NOT requested in _dependent.
+      labels: [{ id: '1', postId: '1' }],
+    }
+    const response = await fetch(`http://localhost:${port}/posts/1?_dependent=comments`, {
+      method: 'DELETE',
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { id: '1' })
+    assert.deepEqual(
+      db.data.comments,
+      [{ id: '2', postId: '2' }],
+      'only comments referencing the deleted post are removed',
+    )
+    assert.deepEqual(
+      db.data.labels,
+      [{ id: '1', postId: '1' }],
+      'a related-but-unrequested collection stays untouched',
+    )
+  })
+
+  await t.test('DELETE /posts/1?_dependent=unknown succeeds without changing other data', async () => {
+    db.data = {
+      posts: [{ id: '1', title: 'foo' }],
+      comments: [{ id: '1', postId: '1' }],
+      object: { f1: 'foo' },
+    }
+    const response = await fetch(`http://localhost:${port}/posts/1?_dependent=unknownresource`, {
+      method: 'DELETE',
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { id: '1', title: 'foo' })
+    assert.deepEqual(db.data.comments, [{ id: '1', postId: '1' }], 'unrelated data is unchanged')
+  })
+
+  await t.test('DELETE /posts/1 with duplicate _dependent values is handled', async () => {
+    db.data = {
+      posts: [{ id: '1', title: 'foo' }],
+      comments: [
+        { id: '1', postId: '1' },
+        { id: '2', postId: '1' },
+      ],
+      object: { f1: 'foo' },
+    }
+    const response = await fetch(
+      `http://localhost:${port}/posts/1?_dependent=comments&_dependent=comments`,
+      { method: 'DELETE' },
+    )
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { id: '1', title: 'foo' })
+    assert.deepEqual(db.data.comments, [], 'referencing rows removed once, no error')
+  })
+
+  await t.test('DELETE /posts/-1 keeps the 404 Not Found format and changes nothing', async () => {
+    db.data = {
+      posts: [{ id: '1', title: 'foo' }],
+      comments: [{ id: '1', postId: '1' }],
+      object: { f1: 'foo' },
+    }
+    const response = await fetch(`http://localhost:${port}/posts/-1`, { method: 'DELETE' })
+    assert.equal(response.status, 404)
+    assert.deepEqual(await response.json(), { error: 'Not Found' })
+    assert.deepEqual(db.data.posts, [{ id: '1', title: 'foo' }], 'nothing is deleted on a miss')
+    assert.deepEqual(db.data.comments, [{ id: '1', postId: '1' }])
+  })
 })
