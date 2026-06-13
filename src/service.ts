@@ -20,6 +20,11 @@ function ensureArray(arg: string | string[] = []): string[] {
   return Array.isArray(arg) ? arg : [arg]
 }
 
+// Merge a body into an existing item: patch shallow-merges, replace overwrites.
+export function mergeItem(current: Item, body: Item, isPatch: boolean): Item {
+  return isPatch ? { ...current, ...body } : body
+}
+
 function embed(db: Low<Data>, name: string, item: Item, related: string): Item {
   if (inflection.singularize(related) === related) {
     const relatedData = db.data[inflection.pluralize(related)] as Item[]
@@ -87,6 +92,10 @@ export class Service {
 
   #get(name: string): Item[] | Item | undefined {
     return this.#db.data[name]
+  }
+
+  #indexById(items: Item[], id: string): number {
+    return items.findIndex((item) => item['id'] === id)
   }
 
   has(name: string): boolean {
@@ -157,7 +166,7 @@ export class Service {
     const item = this.#get(name)
     if (item === undefined || Array.isArray(item)) return
 
-    const nextItem = (this.#db.data[name] = isPatch ? { ...item, ...body } : body)
+    const nextItem = (this.#db.data[name] = mergeItem(item, body, isPatch))
 
     await this.#db.write()
     return nextItem
@@ -170,14 +179,14 @@ export class Service {
     isPatch: boolean,
   ): Promise<Item | undefined> {
     const items = this.#get(name)
-    if (items === undefined || !Array.isArray(items)) return
+    if (!Array.isArray(items)) return
 
-    const item = items.find((item) => item['id'] === id)
-    if (!item) return
+    const index = this.#indexById(items, id)
+    if (index === -1) return
 
-    const nextItem = isPatch ? { ...item, ...body, id } : { ...body, id }
-    const index = items.indexOf(item)
-    items.splice(index, 1, nextItem)
+    // Preserve the original id, ignoring any id provided in the body.
+    const nextItem = { ...mergeItem(items[index], body, isPatch), id }
+    items[index] = nextItem
 
     await this.#db.write()
     return nextItem
@@ -205,12 +214,11 @@ export class Service {
     dependent?: string | string[],
   ): Promise<Item | undefined> {
     const items = this.#get(name)
-    if (items === undefined || !Array.isArray(items)) return
+    if (!Array.isArray(items)) return
 
-    const item = items.find((item) => item['id'] === id)
-    if (item === undefined) return
-    const index = items.indexOf(item)
-    items.splice(index, 1)
+    const index = this.#indexById(items, id)
+    if (index === -1) return
+    const [item] = items.splice(index, 1)
 
     nullifyForeignKey(this.#db, name, id)
     const dependents = ensureArray(dependent)

@@ -1,4 +1,4 @@
-   import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -139,9 +139,7 @@ await test('createApp', async (t) => {
 
   await t.test('GET /posts?_where=... overrides query params', async () => {
     const where = encodeURIComponent(JSON.stringify({ title: { eq: 'foo' } }))
-    const response = await fetch(
-      `http://localhost:${port}/posts?title:eq=bar&_where=${where}`,
-    )
+    const response = await fetch(`http://localhost:${port}/posts?title:eq=bar&_where=${where}`)
     assert.equal(response.status, 200)
     const data = await response.json()
     assert.deepEqual(data, [{ id: '1', title: 'foo' }])
@@ -178,5 +176,32 @@ await test('createApp', async (t) => {
     assert.equal(response.status, 400)
     const data = await response.json()
     assert.deepEqual(data, { error: 'Body must be a JSON object' })
+  })
+
+  await t.test('GET /posts?_sort=...&_page=...&_per_page=... paginates and sorts', async () => {
+    db.data = {
+      posts: [
+        { id: '1', title: 'foo' },
+        { id: '2', title: 'bar' },
+        { id: '3', title: 'baz' },
+      ],
+      comments: [{ id: '1', postId: '1' }],
+      object: { f1: 'foo' },
+    }
+    const response = await fetch(`http://localhost:${port}/posts?_sort=title&_page=1&_per_page=2`)
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    assert.deepEqual(data, {
+      first: 1,
+      prev: null,
+      next: 2,
+      last: 2,
+      pages: 2,
+      items: 3,
+      data: [
+        { id: '2', title: 'bar' },
+        { id: '3', title: 'baz' },
+      ],
+    })
   })
 })

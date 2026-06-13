@@ -5,7 +5,7 @@ import { Low, Memory } from 'lowdb'
 import type { JsonObject } from 'type-fest'
 
 import type { Data } from './service.ts'
-import { Service } from './service.ts'
+import { mergeItem, Service } from './service.ts'
 
 const defaultData = { posts: [], comments: [], object: {} }
 const adapter = new Memory<Data>()
@@ -177,4 +177,22 @@ await test('destroy', async (t) => {
     assert.equal(await service.destroyById(UNKNOWN_RESOURCE, post1.id), undefined)
     assert.equal(await service.destroyById(POSTS, UNKNOWN_ID), undefined)
   })
+})
+
+await test('mergeItem', () => {
+  // patch shallow-merges the body into the current item
+  assert.deepEqual(mergeItem({ a: 1, b: 2 }, { b: 3, c: 4 }, true), { a: 1, b: 3, c: 4 })
+
+  // replace overwrites the current item with the body
+  assert.deepEqual(mergeItem({ a: 1, b: 2 }, { c: 4 }, false), { c: 4 })
+
+  // patch with an empty body keeps the current item as-is
+  assert.deepEqual(mergeItem({ a: 1 }, {}, true), { a: 1 })
+
+  // inputs are not mutated
+  const current = { a: 1 }
+  const body = { b: 2 }
+  mergeItem(current, body, true)
+  assert.deepEqual(current, { a: 1 }, 'current should not be mutated')
+  assert.deepEqual(body, { b: 2 }, 'body should not be mutated')
 })
