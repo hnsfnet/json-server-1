@@ -32,9 +32,9 @@ await test('matchesWhere', async (t) => {
     [{ c: { in: ['y', 'z'] } }, false],
     [{ a: { in: [10, 11], gt: 9 } }, true],
     [{ a: { in: [10, 11], gt: 10 } }, false],
-    [{ a: { foo: 10 } }, true],
+    [{ a: { foo: 10 } }, false],
     [{ a: { foo: 10, eq: 10 } }, true],
-    [{ missing: { foo: 1 } }, true],
+    [{ missing: { foo: 1 } }, false],
     // contains
     [{ c: { contains: 'x' } }, true],
     [{ c: { contains: 'X' } }, true],
@@ -53,6 +53,96 @@ await test('matchesWhere', async (t) => {
     [{ c: { endsWith: 'z' } }, false],
     [{ a: { endsWith: '1' } }, false],
     [{ c: { endsWith: 1 } }, false],
+  ]
+
+  for (const [query, expected] of cases) {
+    await t.test(JSON.stringify(query), () => {
+      assert.equal(matchesWhere(obj, query), expected)
+    })
+  }
+})
+
+await test('matchesWhere literal conditions', async (t) => {
+  const obj: JsonObject = {
+    title: 'Hello',
+    views: 100,
+    published: true,
+    draft: false,
+    tags: null,
+    author: { name: 'typicode', age: 30 },
+  }
+  const cases: [JsonObject, boolean][] = [
+    // boolean literals
+    [{ published: true }, true],
+    [{ published: false }, false],
+    [{ draft: false }, true],
+    [{ draft: true }, false],
+    // other scalar literals (number / string / null)
+    [{ views: 100 }, true],
+    [{ views: 200 }, false],
+    [{ title: 'Hello' }, true],
+    [{ title: 'World' }, false],
+    [{ tags: null }, true],
+    [{ missing: true }, false],
+    // nested object literals
+    [{ author: { name: 'typicode' } }, true],
+    [{ author: { name: 'other' } }, false],
+    [{ author: { name: 'typicode', age: 30 } }, true],
+    [{ author: { age: 31 } }, false],
+    // nested literal mixed with operator
+    [{ author: { name: 'typicode', age: { gt: 18 } } }, true],
+    [{ author: { age: { gt: 30 } } }, false],
+    // or with mixed literal + operator sub-conditions
+    [{ or: [{ published: true }, { views: { lt: 0 } }] }, true],
+    [{ or: [{ published: false }, { views: { gt: 50 } }] }, true],
+    [{ or: [{ published: false }, { views: { lt: 0 } }] }, false],
+    [{ or: [{ author: { name: 'typicode' } }, { title: 'nope' }] }, true],
+    // coexistence with field:operator=value style
+    [{ title: { eq: 'Hello' }, published: true }, true],
+    [{ title: { eq: 'World' }, published: true }, false],
+    [{ title: { eq: 'Hello' }, published: false }, false],
+    [{ published: true, views: { gt: 50 } }, true],
+    [{ published: true, views: { gt: 200 } }, false],
+    [{ title: { contains: 'ell' }, author: { name: 'typicode' } }, true],
+    // nested object on a missing / non-object field → must NOT match
+    [{ missing: { name: 'x' } }, false],
+    [{ title: { nested: { deep: 1 } } }, false],
+    [{ tags: { something: 1 } }, false],
+  ]
+
+  for (const [query, expected] of cases) {
+    await t.test(JSON.stringify(query), () => {
+      assert.equal(matchesWhere(obj, query), expected)
+    })
+  }
+})
+
+await test('matchesWhere nested on non-object fields', async (t) => {
+  const obj: JsonObject = {
+    author: 'someone',
+    views: 100,
+    tags: ['a', 'b'],
+    meta: null,
+  }
+  const cases: [JsonObject, boolean][] = [
+    // field is a string, not an object → nested literal must not match
+    [{ author: { name: 'someone' } }, false],
+    // field is an array → nested literal must not match
+    [{ tags: { length: 2 } }, false],
+    // field is null → nested literal must not match
+    [{ meta: { anything: 1 } }, false],
+    // field is missing entirely → nested literal must not match
+    [{ profile: { bio: 'x' } }, false],
+    // scalar comparisons still work on these fields
+    [{ author: 'someone' }, true],
+    [{ author: 'nobody' }, false],
+    [{ views: 100 }, true],
+    // operators on scalar fields still work
+    [{ views: { gt: 50 } }, true],
+    [{ views: { lt: 50 } }, false],
+    // or: nested object mismatch falls through to next alternative
+    [{ or: [{ author: { name: 'x' } }, { views: 100 }] }, true],
+    [{ or: [{ author: { name: 'x' } }, { views: 999 }] }, false],
   ]
 
   for (const [query, expected] of cases) {

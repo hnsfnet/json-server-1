@@ -74,14 +74,14 @@ export function matchesWhere(obj: JsonObject, where: JsonObject): boolean {
 
       if (isJSONObject(field)) {
         if (!matchesWhere(field, value)) return false
+      } else {
+        return false
       }
 
       continue
     }
 
-    if (field === undefined) return false
-
-    return false
+    if (field !== value) return false
   }
 
   return true
